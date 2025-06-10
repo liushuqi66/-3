@@ -1,0 +1,40 @@
+# ===== 构建产物 =====
+target/
+*.class
+*.jar
+*.war
+*.ear
+*.log
+*.tmp
+
+# ===== 前端 =====
+node_modules/
+dist/
+build/
+.env.local
+.env.*.local
+*.tsbuildinfo
+
+# ===== IDE =====
+.idea/
+.vscode/
+*.iml
+*.iws
+*.ipr
+.settings/
+.project
+.classpath
+
+# ===== OS =====
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# ===== Docker =====
+docker/data/
+
+# ===== 其他 =====
+logs/
+*.pid
