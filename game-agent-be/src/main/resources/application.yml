@@ -1,0 +1,28 @@
+server:
+  port: 8080
+spring:
+  application:
+    name: game-agent
+  datasource:
+    url: jdbc:mysql://localhost:3306/game_agent?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai
+    username: root
+    password: ${MYSQL_PASSWORD:root}
+  jpa:
+    hibernate.ddl-auto: update
+  data:
+    mongodb.uri: mongodb://localhost:27017/game_agent
+    redis:
+      host: localhost
+      port: 6379
+jwt:
+  secret: ${JWT_SECRET:}
+  expiration: 86400000
+  refresh-expiration: 604800000
+llm:
+  api-key: ${LLM_API_KEY:}
+  base-url: https://api.openai.com
+  model: gpt-4o-mini
+  temperature: 0.7
+  max-tokens: 4096
+logging:
+  level.com.gameagent: DEBUG
