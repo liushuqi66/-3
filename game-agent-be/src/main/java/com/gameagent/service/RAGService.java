@@ -5,13 +5,13 @@ import java.util.*;import java.util.concurrent.TimeUnit;import java.util.stream.
 @Slf4j @Service @RequiredArgsConstructor
 public class RAGService {
     private final MongoTemplate mongo;private final EmbeddingService emb;private final RedisTemplate<String,Object> redis;
-    private static final String CACHE_P="rag:search:";private static final long CACHE_TTL=30;
+    private static final String CACHE_P="rag:search:";private static final long CACHE_TTL=30;private static final double THRESHOLD=0.5;
     public List<KnowledgeDoc> search(String q,String gid,int topK){
-        String ck=CACHE_P+Objects.hash(q,gid);Object c=redis.opsForValue().get(ck);
-        if(c!=null){log.debug("缓存命中");return (List<KnowledgeDoc>)c;}
+        String ck=CACHE_P+Objects.hash(q,gid);Object c=redis.opsForValue().get(ck);if(c!=null) return (List<KnowledgeDoc>)c;
         List<Double> qEmb=emb.generateEmbedding(q);
         List<KnowledgeDoc> docs=mongo.findAll(KnowledgeDoc.class);
         List<KnowledgeDoc> r=docs.stream().filter(d->d.getEmbedding()!=null)
+            .filter(d->emb.cosineSimilarity(d.getEmbedding(),qEmb)>=THRESHOLD)
             .sorted((a,b)->Double.compare(emb.cosineSimilarity(b.getEmbedding(),qEmb),emb.cosineSimilarity(a.getEmbedding(),qEmb)))
             .limit(topK).collect(Collectors.toList());
         redis.opsForValue().set(ck,r,CACHE_TTL,TimeUnit.MINUTES);return r;
