@@ -1,0 +1,3 @@
+import{Card,Row,Col,Statistic}from'antd';import{MessageOutlined,BookOutlined,RobotOutlined}from'@ant-design/icons';import{useNavigate}from'react-router-dom';
+export default function Home(){const n=useNavigate();return<div><Row gutter={16}><Col span={8}><Card hoverable onClick={()=>n('/chat')}><Statistic title="开始AI对话" value="AI助手" prefix={<RobotOutlined className="text-blue-500"/>}/><p className="text-gray-500 mt-2">使用智能代理获取游戏攻略</p></Card></Col><Col span={8}><Card><Statistic title="知识库" value="浏览" prefix={<BookOutlined className="text-green-500"/>}/><p className="text-gray-500 mt-2">查看游戏攻略和技巧</p></Card></Col><Col span={8}><Card><Statistic title="对话历史" value="回顾" prefix={<MessageOutlined className="text-orange-500"/>}/></Card></Col></Row></div>
+}
