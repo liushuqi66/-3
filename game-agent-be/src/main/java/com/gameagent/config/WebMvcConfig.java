@@ -6,6 +6,7 @@ import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.resource.PathResourceResolver;
 
+import java.io.File;
 import java.io.IOException;
 
 /**
@@ -18,6 +19,11 @@ public class WebMvcConfig implements WebMvcConfigurer {
 
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
+        // 头像等上传文件资源映射
+        String uploadPath = new File("uploads").getAbsolutePath() + "/";
+        registry.addResourceHandler("/uploads/**")
+                .addResourceLocations("file:" + uploadPath);
+
         // 所有非 API 请求，如果找不到对应静态文件，fallback 到 index.html
         registry.addResourceHandler("/**")
                 .addResourceLocations("classpath:/static/")

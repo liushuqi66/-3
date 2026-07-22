@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -37,4 +38,6 @@ public interface ConversationRepository extends JpaRepository<Conversation, Long
     int updateSummary(@Param("conversationId") Long conversationId, @Param("summary") String summary);
 
     long countByUserId(Long userId);
+    
+    List<Conversation> findByUserIdOrderByUpdatedAtDesc(Long userId, Pageable pageable);
 }

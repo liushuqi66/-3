@@ -119,6 +119,13 @@ export const userAPI = {
   getFavoriteGames: () => apiClient.get('/user/favorites'),
   addFavoriteGame: (gameId: number) => apiClient.post('/user/favorites', { gameId }),
   removeFavoriteGame: (gameId: number) => apiClient.delete(`/user/favorites/${gameId}`),
+  uploadAvatar: (file: File) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return apiClient.post('/user/avatar', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
 }
 
 export const gameAPI = {

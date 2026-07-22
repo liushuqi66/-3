@@ -83,22 +83,50 @@ public class AgentService {
                 request.getContext().put("memoryContext", memoryContext);
             }
             
-            // 1. 任务规划
+            // 1. 任务规划（使用 LLM 语义分类）
             List<PlanningEngine.TaskStep> plan = planningEngine.createPlan(
                 request.getUserInput(), 
                 history,
-                request.getAvailableTools()
+                request.getAvailableTools(),
+                chatLanguageModel
             );
             
-            log.info("任务规划完成: steps={}", plan.size());
+            log.info("任务规划完成: steps={}, intent={}", plan.size(),
+                request.getContext() != null ? request.getContext().get("intent") : "unknown");
             
             // 2. 执行任务（传入 LLM 模型用于生成回答）
             AgentResponse response = agentExecutor.execute(plan, request, history, chatLanguageModel);
             
-            // 3. 格式化响应
+            // 3. 答案事实核查
+            if (response.getContent() != null && !response.getContent().isEmpty()) {
+                try {
+                    Long gameId = parseGameId(request.getGameId());
+                    String ragContext = response.getResults() != null ?
+                        response.getResults().toString() : null;
+                    Map<String, Object> factCheckResult = ragService.factCheck(
+                        response.getContent(), ragContext, gameId);
+                    if (factCheckResult != null) {
+                        if (response.getResults() == null) {
+                            response.setResults(new HashMap<>());
+                        }
+                        response.getResults().put("factCheck", factCheckResult);
+
+                        // 验证率过低时追加免责声明
+                        Object verified = factCheckResult.get("verified");
+                        if (Boolean.FALSE.equals(verified)) {
+                            response.setContent(response.getContent() +
+                                "\n\n---\n> ⚠ 以上部分信息暂无法在知识库中完全验证，仅供参考。");
+                        }
+                    }
+                } catch (Exception e) {
+                    log.warn("事实核查失败，跳过: {}", e.getMessage());
+                }
+            }
+            
+            // 4. 格式化响应
             response = formatResponse(response);
             
-            // 4. 添加到记忆
+            // 5. 添加到记忆
             memoryService.addToMemory(
                 extractUserId(request.getConversationId()),
                 request.getConversationId(),
@@ -132,7 +160,7 @@ public class AgentService {
                         response.getExecutionTime(),
                         response.getToolCalls() != null ? response.getToolCalls().size() : 0,
                         null,
-                        response.getTotalTokens() != null ? response.getTotalTokens() : 0,
+                        response.getTotalTokens() != null ? response.getTotalTokens().intValue() : 0,
                         true,
                         null
                 );
@@ -504,6 +532,18 @@ public class AgentService {
         return conversationRepository.findById(conversationId)
             .map(Conversation::getUserId)
             .orElse(0L);
+    }
+
+    /**
+     * 解析游戏ID（String → Long）
+     */
+    private Long parseGameId(String gameIdStr) {
+        if (gameIdStr == null || gameIdStr.isEmpty()) return null;
+        try {
+            return Long.parseLong(gameIdStr);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
     
     /**

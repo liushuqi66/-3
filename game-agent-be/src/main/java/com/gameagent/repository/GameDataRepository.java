@@ -19,11 +19,17 @@ public interface GameDataRepository extends MongoRepository<GameData, String> {
     Optional<GameData> findByGameIdAndDataTypeAndName(Long gameId, String dataType, String name);
     
     List<GameData> findByGameIdAndDataType(Long gameId, String dataType);
-    
-    Page<GameData> findByGameIdAndDataType(Long gameId, String dataType, Pageable pageable);
-    
+
+    List<GameData> findByDataType(String dataType);
+
     List<GameData> findByGameIdAndDataTypeAndNameContaining(Long gameId, String dataType, String keyword, Pageable pageable);
-    
+
+    List<GameData> findByDataTypeAndNameContainingIgnoreCase(String dataType, String name);
+
+    List<GameData> findByDataTypeAndGameId(String dataType, Long gameId);
+
+    Page<GameData> findByGameIdAndDataType(Long gameId, String dataType, Pageable pageable);
+
     @Query("{ 'gameId': ?0, 'dataType': ?1, 'attributes.overall': { $exists: true } }")
     List<GameData> findBestByRole(Long gameId, String role, int limit);
     

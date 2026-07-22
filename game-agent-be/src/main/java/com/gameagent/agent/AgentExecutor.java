@@ -3,7 +3,10 @@ package com.gameagent.agent;
 import com.gameagent.dto.AgentRequest;
 import com.gameagent.dto.AgentResponse;
 import com.gameagent.dto.SearchResult;
+import com.gameagent.entity.GameData;
 import com.gameagent.entity.Message;
+import com.gameagent.repository.GameDataRepository;
+import com.gameagent.repository.KnowledgeDocumentRepository;
 import com.gameagent.service.FallbackKnowledgeService;
 import com.gameagent.service.RAGService;
 import com.gameagent.service.ToolService;
@@ -27,8 +30,13 @@ public class AgentExecutor {
     private final RAGService ragService;
     private final ToolService toolService;
     private final FallbackKnowledgeService fallbackKnowledgeService;
+    private final GameDataRepository gameDataRepository;
+    private final KnowledgeDocumentRepository knowledgeDocumentRepository;
 
     private static final int MAX_ITERATIONS = 10;
+    private static final int CONTEXT_WINDOW_RECENT = 6;    // 近 3 轮保留原文
+    private static final int CONTEXT_WINDOW_SUMMARY = 20;  // 最多 10 轮用于摘要
+    private static final int MESSAGE_MAX_LENGTH = 500;     // 单条消息最大长度
 
     /** ======= 系统提示词：基于 RAG 知识，受当前游戏域约束 ======= */
     private static final String SYSTEM_PROMPT = """
@@ -220,6 +228,10 @@ public class AgentExecutor {
                 case "calculate_damage" -> toolService.calculateDamage(params);
                 case "calculate_route" -> toolService.calculateRoute(params);
                 case "recommend_equipment" -> toolService.searchGameData(params);
+                case "get_character_data" -> queryCharacterData(params, gameId);
+                case "get_character_stats" -> queryCharacterStats(params, gameId);
+                case "get_document" -> queryDocument(params, gameId);
+                case "build_optimal_team" -> buildTeam(params, gameId);
                 default -> Map.of("info", "工具 " + step.getToolName() + " 执行完成");
             };
 
@@ -229,9 +241,239 @@ public class AgentExecutor {
         }
     }
 
+    // ============ 补全的工具实现 ============
+
     /**
-     * 使用 LLM 基于 RAG 上下文生成最终回答（核心方法）
+     * 查询角色数据（从 MongoDB game_data 集合）
      */
+    private Object queryCharacterData(Map<String, Object> params, Long gameId) {
+        String characterName = (String) params.getOrDefault("characterName",
+            params.getOrDefault("query", ""));
+        String gameFilter = (String) params.getOrDefault("gameFilter", null);
+
+        if (characterName == null || characterName.toString().isEmpty()) {
+            return List.of(Map.of("info", "未指定角色名，请提供角色名称"));
+        }
+
+        try {
+            // 从 MongoDB 查询角色数据
+            List<GameData> characters = gameDataRepository.findByDataTypeAndNameContainingIgnoreCase(
+                "CHARACTER", characterName.toString());
+
+            if (characters.isEmpty()) {
+                // 尝试 wider search
+                characters = gameDataRepository.findByDataType("CHARACTER");
+                characters = characters.stream()
+                    .filter(c -> c.getName() != null &&
+                        c.getName().toLowerCase().contains(characterName.toString().toLowerCase()))
+                    .collect(Collectors.toList());
+            }
+
+            // 按游戏过滤
+            if (gameFilter != null && !gameFilter.isEmpty()) {
+                characters = characters.stream()
+                    .filter(c -> gameId != null &&
+                        c.getGameId() != null && c.getGameId().equals(gameId))
+                    .collect(Collectors.toList());
+            }
+
+            if (characters.isEmpty()) {
+                return List.of(Map.of("info", "未找到角色: " + characterName +
+                    "。请在知识库中补充该角色的数据。"));
+            }
+
+            return characters.stream().map(c -> {
+                Map<String, Object> result = new HashMap<>();
+                result.put("name", c.getName());
+                result.put("description", c.getDescription());
+                result.put("rarity", c.getRarity());
+                result.put("attributes", c.getAttributes());
+                result.put("stats", c.getStats());
+                return result;
+            }).collect(Collectors.toList());
+        } catch (Exception e) {
+            log.error("查询角色数据失败", e);
+            return Map.of("error", "角色数据查询失败: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 查询角色属性（数值型数据，用于伤害计算）
+     */
+    private Object queryCharacterStats(Map<String, Object> params, Long gameId) {
+        String characterName = (String) params.getOrDefault("characterName",
+            params.getOrDefault("query", ""));
+
+        try {
+            List<GameData> characters = gameDataRepository.findByDataTypeAndNameContainingIgnoreCase(
+                "CHARACTER", characterName.toString());
+
+            if (characters.isEmpty()) {
+                return Map.of("baseAttack", 200, "baseDefense", 100,
+                    "note", "未找到精确角色数据，使用默认估算值");
+            }
+
+            GameData character = characters.get(0);
+            Map<String, Object> stats = new HashMap<>();
+            if (character.getStats() != null) {
+                stats.putAll(character.getStats());
+            }
+            stats.put("name", character.getName());
+            stats.put("rarity", character.getRarity());
+            return stats;
+        } catch (Exception e) {
+            log.error("查询角色属性失败", e);
+            return Map.of("error", e.getMessage(),
+                "baseAttack", 200, "baseDefense", 100);
+        }
+    }
+
+    /**
+     * 获取详细文档内容（从 knowledge_documents 集合）
+     */
+    private Object queryDocument(Map<String, Object> params, Long gameId) {
+        String query = (String) params.getOrDefault("query", "");
+        String characterName = (String) params.getOrDefault("characterName", null);
+
+        try {
+            // 优先按角色名查询
+            if (characterName != null && !characterName.isEmpty()) {
+                var docs = knowledgeDocumentRepository.findByGameIdAndContentContainingIgnoreCase(
+                    gameId, characterName);
+                if (!docs.isEmpty()) {
+                    return docs.stream().limit(3).map(d -> {
+                        Map<String, Object> r = new HashMap<>();
+                        r.put("title", d.getTitle());
+                        r.put("content", d.getContent());
+                        r.put("category", d.getCategory());
+                        return r;
+                    }).collect(Collectors.toList());
+                }
+            }
+
+            // 按关键词查询
+            var docs = knowledgeDocumentRepository.findByGameIdAndContentContainingIgnoreCase(
+                gameId, query);
+            if (docs.isEmpty()) {
+                docs = knowledgeDocumentRepository.findByGameId(gameId);
+            }
+
+            return docs.stream().limit(3).map(d -> {
+                Map<String, Object> r = new HashMap<>();
+                r.put("title", d.getTitle());
+                r.put("content", d.getContent());
+                r.put("category", d.getCategory());
+                return r;
+            }).collect(Collectors.toList());
+        } catch (Exception e) {
+            log.error("查询文档失败", e);
+            return List.of(Map.of("info", "文档查询失败, 已使用 RAG 检索结果替代"));
+        }
+    }
+
+    /**
+     * 构建最优队伍配置
+     */
+    private Object buildTeam(Map<String, Object> params, Long gameId) {
+        try {
+            // 获取当前游戏的所有角色
+            List<GameData> allCharacters = gameDataRepository.findByDataTypeAndGameId(
+                "CHARACTER", gameId);
+
+            if (allCharacters.isEmpty()) {
+                return Map.of("info", "该游戏暂无角色数据，请先同步数据");
+            }
+
+            // 按稀有度 + 属性协同推荐
+            List<Map<String, Object>> team = allCharacters.stream()
+                .sorted((a, b) -> {
+                    // 稀有度高的优先
+                    String ra = a.getRarity() != null ? a.getRarity() : "";
+                    String rb = b.getRarity() != null ? b.getRarity() : "";
+                    return rb.compareTo(ra);
+                })
+                .limit(5)
+                .map(c -> {
+                    Map<String, Object> member = new HashMap<>();
+                    member.put("name", c.getName());
+                    member.put("rarity", c.getRarity());
+                    member.put("role", c.getAttributes() != null ?
+                        c.getAttributes().getOrDefault("role", "通用") : "通用");
+                    member.put("description", c.getDescription());
+                    return member;
+                })
+                .collect(Collectors.toList());
+
+            Map<String, Object> result = new HashMap<>();
+            result.put("teamName", "推荐阵容");
+            result.put("members", team);
+            result.put("note", "基于当前数据推荐，实际配置请根据场景调整");
+            return result;
+        } catch (Exception e) {
+            log.error("构建队伍失败", e);
+            return Map.of("error", e.getMessage(),
+                "建议", "请手动查询角色数据后自行搭配");
+        }
+    }
+
+    // ============ 优化后的上下文管理 ============
+
+    /**
+     * 构建优化的对话历史上下文
+     * 策略：近 3 轮（6条消息）保留原文；3-10 轮做摘要压缩
+     */
+    private String buildOptimizedHistoryContext(List<Message> history) {
+        StringBuilder sb = new StringBuilder();
+        int total = history.size();
+        int recentStart = Math.max(0, total - CONTEXT_WINDOW_RECENT);     // 近 6 条 = 3轮
+        int summaryStart = Math.max(0, total - CONTEXT_WINDOW_SUMMARY);   // 20 条 = 10轮
+
+        // 中期历史：压缩为摘要
+        if (summaryStart < recentStart && total > CONTEXT_WINDOW_RECENT) {
+            sb.append("【近期对话摘要】\n");
+            for (int i = summaryStart; i < recentStart; i++) {
+                Message msg = history.get(i);
+                String role = msg.getRole() == 1 ? "用户" : "助手";
+                sb.append(role).append(": ")
+                    .append(summarizeMessage(msg.getContent()))
+                    .append("\n");
+            }
+            sb.append("---\n");
+        }
+
+        // 近期历史：保留原文（智能截断，保留首尾语义）
+        if (recentStart < total) {
+            for (int i = recentStart; i < total; i++) {
+                Message msg = history.get(i);
+                String role = msg.getRole() == 1 ? "用户" : "助手";
+                sb.append(role).append(": ")
+                    .append(smartTruncate(msg.getContent()))
+                    .append("\n");
+            }
+        }
+
+        return sb.toString();
+    }
+
+    /**
+     * 摘要压缩：取消息的前 80 字符作为上下文摘要
+     */
+    private String summarizeMessage(String content) {
+        if (content == null || content.isEmpty()) return "";
+        if (content.length() <= 80) return content;
+        return content.substring(0, 80) + "...";
+    }
+
+    /**
+     * 智能截断：保留首 300 + 尾 100 字符，确保语义完整性
+     */
+    private String smartTruncate(String content) {
+        if (content == null || content.isEmpty()) return "";
+        if (content.length() <= MESSAGE_MAX_LENGTH) return content;
+
+        return content.substring(0, 300) + " ... [中间省略] ... " +
+            content.substring(Math.max(300, content.length() - 100));
+    }
     @SuppressWarnings("unchecked")
     private String generateLLMResponse(Map<String, Object> results, AgentRequest request,
                                         List<Message> history, ChatLanguageModel chatModel) {
@@ -270,20 +512,10 @@ public class AgentExecutor {
             toolContext.append("装备推荐: ").append(results.get("recommend_equipment")).append("\n");
         }
 
-        // 3. 构建对话历史（保留最近5轮共10条，给LLM足够上下文理解追问）
+        // 3. 构建优化后的对话历史（滑动窗口：近3轮原文 + 3-10轮摘要）
         StringBuilder historyContext = new StringBuilder();
-        if (history != null) {
-            int start = Math.max(0, history.size() - 10); // 最近5轮
-            for (int i = start; i < history.size(); i++) {
-                Message msg = history.get(i);
-                String role = msg.getRole() == 1 ? "用户" : "助手";
-                // 截断过长消息避免超出 token 限制
-                String content = msg.getContent();
-                if (content.length() > 300) {
-                    content = content.substring(0, 300) + "...";
-                }
-                historyContext.append(role).append(": ").append(content).append("\n");
-            }
+        if (history != null && !history.isEmpty()) {
+            historyContext.append(buildOptimizedHistoryContext(history));
         }
 
         // 3.5 读取记忆上下文（从AgentRequest.context传入）

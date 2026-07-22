@@ -442,7 +442,7 @@ public class ConversationService {
             .content(response.getContent())
             .reasoning(response.getReasoning())
             .toolCalls(convertToolCallsToString(response.getToolCalls()))
-            .tokenCount(response.getTotalTokens())
+            .tokenCount(response.getTotalTokens() != null ? response.getTotalTokens().intValue() : 0)
             .status(1)
             .createdAt(LocalDateTime.now())
             .metadata(response.getResults())

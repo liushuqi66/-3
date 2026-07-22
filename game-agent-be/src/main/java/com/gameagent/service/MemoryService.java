@@ -111,7 +111,7 @@ public class MemoryService {
             
             // 在MongoDB中搜索
             return memoryRepository.findByUserIdAndContentContaining(userId, query, 
-                PageRequest.of(0, 20)).getContent();
+                PageRequest.of(0, 20));
             
         } catch (Exception e) {
             log.error("搜索记忆失败", e);

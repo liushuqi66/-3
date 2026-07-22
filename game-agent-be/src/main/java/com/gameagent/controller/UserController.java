@@ -9,6 +9,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 import java.util.Map;
@@ -196,6 +197,39 @@ public class UserController {
             return ApiResponse.success(result, "密码更新成功");
         } catch (Exception e) {
             log.error("更新密码失败", e);
+            return ApiResponse.error(e.getMessage());
+        }
+    }
+
+    /**
+     * 上传头像
+     */
+    @PostMapping("/avatar")
+    public ResponseEntity<ApiResponse<Map<String, String>>> uploadAvatar(
+            @RequestParam("file") MultipartFile file) {
+        log.info("上传头像: size={}", file != null ? file.getSize() : 0);
+        try {
+            if (file == null || file.isEmpty()) {
+                return ApiResponse.error("请选择头像文件");
+            }
+            // 校验文件类型
+            String contentType = file.getContentType();
+            if (contentType == null || (!contentType.equals("image/jpeg")
+                    && !contentType.equals("image/png")
+                    && !contentType.equals("image/gif")
+                    && !contentType.equals("image/webp"))) {
+                return ApiResponse.error("仅支持 JPG/PNG/GIF/WebP 格式");
+            }
+            // 限制大小 5MB
+            if (file.getSize() > 5 * 1024 * 1024) {
+                return ApiResponse.error("头像文件不能超过 5MB");
+            }
+            Long userId = getCurrentUserId();
+            String avatarUrl = userService.updateAvatar(userId, file);
+            Map<String, String> result = Map.of("avatar", avatarUrl);
+            return ApiResponse.success(result, "头像上传成功");
+        } catch (Exception e) {
+            log.error("上传头像失败", e);
             return ApiResponse.error(e.getMessage());
         }
     }

@@ -143,10 +143,9 @@ class MemoryServiceTest {
                 .id("mem-3")
                 .content("王者荣耀出装推荐")
                 .build();
-        Page<Memory> mockPage = new PageImpl<>(List.of(memory));
         when(memoryRepository.findByUserIdAndContentContaining(
                 eq(testUserId), eq(query), any(PageRequest.class)))
-                .thenReturn(mockPage);
+                .thenReturn(List.of(memory));
 
         // when
         List<Memory> result = memoryService.searchMemory(testUserId, query);

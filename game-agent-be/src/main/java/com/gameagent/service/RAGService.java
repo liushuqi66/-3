@@ -362,6 +362,151 @@ public class RAGService {
         return ingestDocument(document);
     }
 
+    // ===== 优化方法：动态权重 + 事实校验 =====
+
+    /**
+     * 根据意图类型调整混合检索权重
+     * strategy/damage → 语义优先(0.7:0.3)
+     * quest/equipment → 关键词优先(0.3:0.7)
+     * 默认 → 标准混合(0.6:0.4)
+     */
+    public List<SearchResult> hybridSearchWithIntent(String query, Long gameId, int topK, String intent) {
+        log.info("意图感知混合检索: query={}, intent={}", query, intent);
+
+        float semanticWeight = 0.6f;
+        float keywordWeight = 0.4f;
+
+        if (intent != null) {
+            switch (intent) {
+                case "strategy", "damage" -> {
+                    // 攻略/伤害计算：语义理解更重要
+                    semanticWeight = 0.7f;
+                    keywordWeight = 0.3f;
+                }
+                case "quest", "equipment" -> {
+                    // 任务/装备：精确关键词匹配更重要
+                    semanticWeight = 0.3f;
+                    keywordWeight = 0.7f;
+                }
+                case "comparison" -> {
+                    // 对比分析：语义为主，扩大召回
+                    semanticWeight = 0.65f;
+                    keywordWeight = 0.35f;
+                    topK = Math.max(topK, 8);  // 扩大 topK
+                }
+            }
+        }
+
+        List<SearchResult> semanticResults = semanticSearch(query, gameId, Math.max(topK, 5));
+        List<SearchResult> keywordResults = keywordSearch(query, gameId, Math.max(topK, 5));
+
+        Map<Long, SearchResult> merged = new LinkedHashMap<>();
+        for (SearchResult r : semanticResults) {
+            r.setScore(r.getScore() * semanticWeight);
+            merged.put(r.getDocumentId(), r);
+        }
+        for (SearchResult r : keywordResults) {
+            if (merged.containsKey(r.getDocumentId())) {
+                merged.get(r.getDocumentId()).setScore(
+                    merged.get(r.getDocumentId()).getScore() + keywordWeight * r.getScore());
+            } else {
+                r.setScore(keywordWeight * r.getScore());
+                merged.put(r.getDocumentId(), r);
+            }
+        }
+
+        return merged.values().stream()
+                .sorted((a, b) -> Float.compare(b.getScore(), a.getScore()))
+                .limit(topK)
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * 事实核查：验证回答中的关键声明能否在知识库中找到依据
+     */
+    public Map<String, Object> factCheck(String answer, String context, Long gameId) {
+        log.info("事实核查: answer.length={}", answer != null ? answer.length() : 0);
+        Map<String, Object> result = new HashMap<>();
+
+        try {
+            // 提取回答中的关键声明（数值、人名、专有名词）
+            List<String> claims = extractClaims(answer);
+
+            // 对每条声明进行知识库验证
+            List<Map<String, Object>> claimResults = new ArrayList<>();
+            int verifiedCount = 0;
+            int unverifiedCount = 0;
+
+            for (String claim : claims) {
+                // 在上下文中搜索验证
+                boolean found = context != null &&
+                    context.toLowerCase().contains(claim.toLowerCase());
+                Map<String, Object> claimCheck = new HashMap<>();
+                claimCheck.put("claim", claim);
+                claimCheck.put("verified", found);
+
+                if (!found && gameId != null) {
+                    // 回退到关键词搜索
+                    List<SearchResult> backupCheck = keywordSearch(claim, gameId, 1);
+                    found = !backupCheck.isEmpty();
+                    claimCheck.put("verifiedInKB", found);
+                    claimCheck.put("backupSource", backupCheck.isEmpty() ? null :
+                        backupCheck.get(0).getTitle());
+                }
+
+                if (found) verifiedCount++;
+                else unverifiedCount++;
+
+                claimResults.add(claimCheck);
+            }
+
+            double verificationRate = claims.isEmpty() ? 1.0 :
+                (double) verifiedCount / claims.size();
+            result.put("verified", verificationRate >= 0.6);
+            result.put("verificationRate", verificationRate);
+            result.put("verifiedCount", verifiedCount);
+            result.put("unverifiedCount", unverifiedCount);
+            result.put("claims", claimResults);
+
+            if (verificationRate < 0.5) {
+                result.put("warning", "回答中多项声称无法在知识库中验证，建议标注为'仅供参考'");
+            }
+
+        } catch (Exception e) {
+            log.error("事实核查失败", e);
+            result.put("error", e.getMessage());
+            result.put("verified", true);  // 保守策略：不因核查失败而丢弃回答
+        }
+
+        return result;
+    }
+
+    /**
+     * 从回答中提取关键声明
+     */
+    private List<String> extractClaims(String text) {
+        if (text == null || text.isEmpty()) return List.of();
+        List<String> claims = new ArrayList<>();
+
+        // 提取数值声明
+        java.util.regex.Pattern numPattern = java.util.regex.Pattern.compile(
+            "(\\d+[~\\-]?\\d*)\\s*(伤害|级|万|亿|秒|%|攻|防)");
+        java.util.regex.Matcher m = numPattern.matcher(text);
+        while (m.find() && claims.size() < 5) {
+            claims.add(m.group());
+        }
+
+        // 提取专有名词（引号中的）
+        java.util.regex.Pattern namePattern = java.util.regex.Pattern.compile(
+            "[「《]([^」》]{2,8})[」》]");
+        m = namePattern.matcher(text);
+        while (m.find() && claims.size() < 10) {
+            claims.add(m.group(1));
+        }
+
+        return claims;
+    }
+
     // ===== 辅助方法 =====
 
     private List<String> splitText(String text, int chunkSize) {

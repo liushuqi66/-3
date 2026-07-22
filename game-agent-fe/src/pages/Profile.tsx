@@ -1,14 +1,19 @@
 import { useState, useEffect } from 'react'
 import { Card, Form, Input, Button, Avatar, Upload, message, Switch, Select, Spin } from 'antd'
-import { UserOutlined, MailOutlined, PhoneOutlined, SaveOutlined, SettingOutlined } from '@ant-design/icons'
+import { UserOutlined, MailOutlined, PhoneOutlined, SaveOutlined, SettingOutlined, LoadingOutlined } from '@ant-design/icons'
+import type { RcFile } from 'antd/es/upload/interface'
 import { useAuthStore } from '../store/auth'
 import { userAPI } from '../services/api'
+import type { ApiResponse } from '../types'
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api'
 
 export default function Profile() {
   const { user, updateUser, setPreferences } = useAuthStore()
   const [loading, setLoading] = useState(false)
   const [prefLoading, setPrefLoading] = useState(true)
   const [prefSaving, setPrefSaving] = useState(false)
+  const [avatarUploading, setAvatarUploading] = useState(false)
   const [form] = Form.useForm()
 
   // 偏好设置状态
@@ -117,10 +122,53 @@ export default function Profile() {
         {/* 左侧个人信息 */}
         <Card className="flex-1">
           <div className="text-center mb-6">
-            <Avatar size={100} icon={<UserOutlined />} src={user?.avatar} />
+            <Avatar
+              size={100}
+              icon={avatarUploading ? <LoadingOutlined /> : <UserOutlined />}
+              src={user?.avatar ? `${API_BASE_URL.replace('/api', '')}${user.avatar}` : undefined}
+            />
             <div className="mt-4">
-              <Upload showUploadList={false}>
-                <Button>更换头像</Button>
+              <Upload
+                showUploadList={false}
+                accept="image/jpeg,image/png,image/gif,image/webp"
+                customRequest={async ({ file, onSuccess, onError }) => {
+                  setAvatarUploading(true)
+                  try {
+                    const res = await userAPI.uploadAvatar(file as RcFile)
+                    const data = res.data as unknown as ApiResponse<{ avatar: string }>
+                    if (data.code === 200) {
+                      updateUser({ avatar: data.data.avatar })
+                      message.success(data.message || '头像上传成功')
+                      onSuccess?.(data)
+                    } else {
+                      message.error(data.message || '上传失败')
+                      onError?.(new Error(data.message || '上传失败'), data)
+                    }
+                  } catch (err: any) {
+                    message.error(err?.message || '上传失败，请重试')
+                    onError?.(err)
+                  } finally {
+                    setAvatarUploading(false)
+                  }
+                }}
+                beforeUpload={(file) => {
+                  const isJpgOrPng = file.type === 'image/jpeg' || file.type === 'image/png'
+                    || file.type === 'image/gif' || file.type === 'image/webp'
+                  if (!isJpgOrPng) {
+                    message.error('仅支持 JPG/PNG/GIF/WebP 格式！')
+                    return Upload.LIST_IGNORE
+                  }
+                  const isLt5M = file.size / 1024 / 1024 < 5
+                  if (!isLt5M) {
+                    message.error('头像文件不能超过 5MB！')
+                    return Upload.LIST_IGNORE
+                  }
+                  return true
+                }}
+              >
+                <Button loading={avatarUploading}>
+                  {avatarUploading ? '上传中...' : '更换头像'}
+                </Button>
               </Upload>
             </div>
           </div>

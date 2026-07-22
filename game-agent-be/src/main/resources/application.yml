@@ -81,12 +81,34 @@ langchain4j:
     base-url: ${OPENAI_BASE_URL:}
     temperature: 0.3
     max-tokens: 2048
+    timeout: 120s
+    top-p: 0.9
+    frequency-penalty: 0.0
+    presence-penalty: 0.0
+    max-retries: 3
+    log-requests: false
   memory:
     max-stories: 100
     max-messages: 50
   agent:
-    max-iterations: 10
+    max-iterations: ${AGENT_MAX_ITERATIONS:10}
     tool-callback-interrupt-window: 3
+  rag:
+    chunk-size: ${RAG_CHUNK_SIZE:500}
+    top-k: ${RAG_TOP_K:5}
+    semantic-weight: ${RAG_SEMANTIC_WEIGHT:0.6}
+    # 按意图动态权重
+    intent-weights:
+      strategy: { semantic: 0.7, keyword: 0.3 }
+      damage: { semantic: 0.7, keyword: 0.3 }
+      quest: { semantic: 0.3, keyword: 0.7 }
+      equipment: { semantic: 0.3, keyword: 0.7 }
+      comparison: { semantic: 0.65, keyword: 0.35, extra-topk: 8 }
+      default: { semantic: 0.6, keyword: 0.4 }
+  context:
+    recent-rounds: ${CONTEXT_RECENT_ROUNDS:3}
+    summary-rounds: ${CONTEXT_SUMMARY_ROUNDS:10}
+    max-message-length: ${CONTEXT_MAX_MESSAGE_LENGTH:500}
 
 # Management Configuration
 management:

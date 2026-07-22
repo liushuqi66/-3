@@ -19,8 +19,12 @@ import java.util.Optional;
 public interface KnowledgeDocumentRepository extends JpaRepository<KnowledgeDocument, Long> {
     
     Page<KnowledgeDocument> findByGameId(Long gameId, Pageable pageable);
-    
+
     Page<KnowledgeDocument> findByGameIdAndCategory(Long gameId, String category, Pageable pageable);
+
+    List<KnowledgeDocument> findByGameId(Long gameId);
+
+    List<KnowledgeDocument> findByGameIdAndContentContainingIgnoreCase(Long gameId, String content);
     
     Optional<KnowledgeDocument> findByIdAndGameId(Long id, Long gameId);
     

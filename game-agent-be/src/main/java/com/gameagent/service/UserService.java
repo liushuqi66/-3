@@ -35,6 +35,7 @@ public class UserService {
     private final RedisTemplate<String, Object> redisTemplate;
     
     private static final String USER_CACHE_PREFIX = "user:profile:";
+    private static final String UPLOAD_BASE_DIR = System.getProperty("user.dir") + "/uploads";
     
     /**
      * 获取用户资料
@@ -321,20 +322,44 @@ public class UserService {
         log.info("更新头像: userId={}", userId);
         
         try {
-            // 实际场景中应上传到OSS
-            String avatarUrl = "/uploads/avatars/" + userId + "/" + System.currentTimeMillis() + ".jpg";
+            // 获取原始文件扩展名
+            String originalFilename = file.getOriginalFilename();
+            String extension = ".jpg";
+            if (originalFilename != null && originalFilename.contains(".")) {
+                extension = originalFilename.substring(originalFilename.lastIndexOf("."));
+            }
             
+            String filename = System.currentTimeMillis() + extension;
+            String relativePath = "/uploads/avatars/" + userId + "/" + filename;
+            
+            // 保存文件到本地磁盘（使用绝对路径）
+            java.nio.file.Path uploadDir = java.nio.file.Paths.get(UPLOAD_BASE_DIR, "avatars", String.valueOf(userId));
+            if (!java.nio.file.Files.exists(uploadDir)) {
+                java.nio.file.Files.createDirectories(uploadDir);
+            }
+            java.nio.file.Path targetPath = uploadDir.resolve(filename);
+            file.transferTo(targetPath.toFile());
+            
+            // 删除旧头像文件
             User user = userRepository.findById(userId)
                 .orElseThrow(() -> new RuntimeException("用户不存在"));
+            if (user.getAvatar() != null && user.getAvatar().startsWith("/uploads/")) {
+                try {
+                    java.nio.file.Path oldFile = java.nio.file.Paths.get(UPLOAD_BASE_DIR, user.getAvatar().substring("/uploads/".length()));
+                    java.nio.file.Files.deleteIfExists(oldFile);
+                } catch (Exception ignored) {
+                    log.warn("删除旧头像失败: {}", ignored.getMessage());
+                }
+            }
             
-            user.setAvatar(avatarUrl);
+            user.setAvatar(relativePath);
             userRepository.save(user);
             
             // 清除缓存
             redisTemplate.delete(USER_CACHE_PREFIX + userId);
             
-            log.info("头像更新成功: userId={}, url={}", userId, avatarUrl);
-            return avatarUrl;
+            log.info("头像更新成功: userId={}, url={}", userId, relativePath);
+            return relativePath;
             
         } catch (Exception e) {
             log.error("更新头像失败", e);

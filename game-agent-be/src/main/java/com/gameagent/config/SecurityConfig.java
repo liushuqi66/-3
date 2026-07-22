@@ -88,6 +88,7 @@ public class SecurityConfig {
                 // 静态资源免认证（前端 SPA 的 JS/CSS/图片等）
                 .requestMatchers("/", "/index.html", "/favicon.ico").permitAll()
                 .requestMatchers("/assets/**").permitAll()
+                .requestMatchers("/uploads/**").permitAll()
                 
                 // 游戏数据、知识库、对话接口需要认证
                 .requestMatchers("/api/game/**").authenticated()
